@@ -77,7 +77,7 @@ No output trim, no oversampling, no spectrum, no custom knob graphics, no factor
 
 ## Requirements
 
-Build and install are macOS-only. `install.sh` uses `xcode-select`, `sysctl`, `lipo`, and `~/Library`.
+`install.sh` is macOS-only. It uses `xcode-select`, `sysctl`, `lipo`, and `~/Library`. GitHub Actions builds the VST3 on Linux for every pull request. macOS and Windows builds also run on a push to `develop` or `main`, a tag, the Monday schedule, a manual run, and a pull request labeled `ci:full`.
 
 | Requirement | Where it is set |
 | --- | --- |
@@ -199,7 +199,7 @@ After a successful install, the script prints this rescan list:
 
 ## Project structure
 
-Checked against the tree. There is no `docs/` directory, no `tests/` directory, no `.github/` workflow, no `LICENSE`, and no `.env.example`. `JUCE/` is empty until the submodule is initialized.
+Checked against the tree. There is no `docs/` directory, no `LICENSE`, and no `.env.example`. `JUCE/` is empty until the submodule is initialized.
 
 ```
 .
@@ -224,17 +224,24 @@ Checked against the tree. There is no `docs/` directory, no `tests/` directory, 
 │       ├── test-me.md
 │       ├── test.md
 │       └── universal.md
+├── .github/
+│   ├── dependabot.yml
+│   └── workflows/
+│       ├── ci.yml                  caller; required check is `ci / gate`
+│       └── reusable-audio-plugin.yml
 ├── .gitignore
 ├── .gitmodules                     JUCE → https://github.com/juce-framework/JUCE.git
 ├── CMakeLists.txt
 ├── install.sh
 ├── README.md
 ├── JUCE/                           submodule, commit 501c076
-└── Source/
-    ├── PluginEditor.cpp
-    ├── PluginEditor.h
-    ├── PluginProcessor.cpp
-    └── PluginProcessor.h
+├── Source/
+│   ├── PluginEditor.cpp
+│   ├── PluginEditor.h
+│   ├── PluginProcessor.cpp
+│   └── PluginProcessor.h
+└── tests/
+    └── ProcessorSmoke.cpp
 ```
 
 `.agent/RUNBOOK.md` and `.agent/NOTES.md` are empty templates. `.agent/ACCEPTANCE.md` is an unchecked manual checklist.
@@ -252,9 +259,20 @@ Parameter moves on `micGain` and `drive` are recorded as host automation. `toneM
 
 ## Testing
 
-This repository has no test sources, no CTest target, and no GitHub Actions workflow. There is no CI badge for that reason.
+`tests/ProcessorSmoke.cpp` is a console program registered with CTest as `TubePreampSmoke`. It constructs the processor, checks the default passthrough, a settled +20 dB mic-gain block, and a state round-trip. It does not open the editor.
 
-The build check that exists is a Mac run of `./install.sh`.
+```bash
+git submodule update --init --recursive
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure --no-tests=error
+```
+
+`--no-tests=error` is what CI runs. CTest exits non-zero when the build registers no tests.
+
+`.github/workflows/ci.yml` calls `.github/workflows/reusable-audio-plugin.yml` in this repo. That file is a local copy of the shared workflow until `Phantom-FX89/.github` exists. The check name is `ci / gate`. Pull requests build on `ubuntu-24.04` only. `macos-15` and `windows-2025` also run on a push to `develop` or `main`, a tag, the Monday 07:17 UTC schedule, a manual run, or a pull request labeled `ci:full`. Linux CI runs pluginval v1.0.4 at strictness 5 with `--skip-gui-tests` under Xvfb. There is no CI badge in this README.
+
+`./install.sh` remains the macOS install path.
 
 Optional Audio Unit validation after install, using the type and codes from `CMakeLists.txt` and JUCE's effect mapping (`kAudioUnitType_Effect` → `aufx`):
 
@@ -268,7 +286,7 @@ auval -v aufx T740 P747
 
 Pull requests target `develop`.
 
-Keep `P747` / `T740` stable unless the plugin identity change is the point of the change. Update JUCE by changing the submodule pin, not by copying the framework into the tree. `./install.sh` is the macOS build path; `CMakeLists.txt` is the source of architectures, formats, and deployment target.
+Keep `P747` / `T740` stable unless the plugin identity change is the point of the change. Update JUCE by changing the submodule pin, not by copying the framework into the tree. When that pin moves to another module version, set `juce-ref` in `.github/workflows/ci.yml` to `JUCE_MAJOR_VERSION.JUCE_MINOR_VERSION.JUCE_BUILDNUMBER` from `JUCE/modules/juce_core/system/juce_StandardHeader.h`. `./install.sh` is the macOS build path; `CMakeLists.txt` is the source of architectures, formats, and deployment target.
 
 `.agent/` is workflow notes. The processor is the spec when those notes disagree with it.
 
