@@ -1,0 +1,24 @@
+# Dependabot has no CMake/JUCE ecosystem. github-actions keeps the pinned
+# workflow actions fresh. gitsubmodule covers the JUCE pin; a module-version
+# bump also needs juce-ref in .github/workflows/ci.yml updated to match
+# JUCE_MAJOR_VERSION.JUCE_MINOR_VERSION.JUCE_BUILDNUMBER or CI will fail.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 5
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "ci"
