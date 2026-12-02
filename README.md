@@ -77,7 +77,7 @@ No output trim, no oversampling, no spectrum, no custom knob graphics, no factor
 
 ## Requirements
 
-`install.sh` is macOS-only. It uses `xcode-select`, `sysctl`, `lipo`, and `~/Library`. GitHub Actions builds the VST3 on Linux for every pull request. macOS and Windows builds also run on a push to `develop` or `main`, a tag, the Monday schedule, a manual run, and a pull request labeled `ci:full`.
+`install.sh` is macOS-only. It uses `xcode-select`, `sysctl`, `lipo`, and `~/Library`. GitHub Actions builds the VST3 on Linux for every pull request and for pushes to branches other than `develop` and `main`. macOS and Windows builds also run on a push to `develop` or `main`, a tag, the Monday schedule, a manual run, and a pull request labeled `ci:full`.
 
 | Requirement | Where it is set |
 | --- | --- |
@@ -270,7 +270,7 @@ ctest --test-dir build -C Release --output-on-failure --no-tests=error
 
 `--no-tests=error` is what CI runs. CTest exits non-zero when the build registers no tests.
 
-`.github/workflows/ci.yml` calls `.github/workflows/reusable-audio-plugin.yml` in this repo. That file is a local copy of the shared workflow until `Phantom-FX89/.github` exists. The check name is `ci / gate`. Pull requests build on `ubuntu-24.04` only. `macos-15` and `windows-2025` also run on a push to `develop` or `main`, a tag, the Monday 07:17 UTC schedule, a manual run, or a pull request labeled `ci:full`. Linux CI runs pluginval v1.0.4 at strictness 5 with `--skip-gui-tests` under Xvfb. There is no CI badge in this README.
+`.github/workflows/ci.yml` calls `.github/workflows/reusable-audio-plugin.yml` in this repo. That file is a local copy of the shared workflow until `Phantom-FX89/.github` exists. The check name is `ci / gate`. Pull requests, and pushes to branches other than `develop` and `main`, build on `ubuntu-24.04` only. `macos-15` and `windows-2025` also run on a push to `develop` or `main`, a tag, the Monday 07:17 UTC schedule, a manual run, or a pull request labeled `ci:full`. Linux CI runs pluginval v1.0.4 at strictness 5 with `--skip-gui-tests` under Xvfb. There is no CI badge in this README.
 
 `./install.sh` remains the macOS install path.
 

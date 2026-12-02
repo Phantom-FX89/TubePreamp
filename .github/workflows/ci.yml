@@ -3,16 +3,20 @@
 # Phantom-FX89/.github/.github/workflows/reusable-audio-plugin.yml@<full-sha>
 # once that shared repo is published, then delete the vendored copy.
 #
-# Pull requests build on Linux only. macOS and Windows also run on a push to
-# develop or main, a tag, the Monday schedule, a manual run, or a pull request
-# labeled ci:full (run-windows and run-macos add one OS each).
+# Pull requests and pushes to branches other than develop/main build on Linux
+# only. macOS and Windows also run on a push to develop or main, a tag, the
+# Monday schedule, a manual run, or a pull request labeled ci:full
+# (run-windows and run-macos add one OS each).
 name: CI
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   push:
-    branches: [develop, main]
+    # "**" matches branch names that contain a slash. develop/main pushes and
+    # tags still select the full matrix inside the reusable workflow; every
+    # other branch push stays on the Linux list.
+    branches: ["**"]
     tags: ["*"]
   schedule:
     - cron: "17 7 * * 1" # Mondays 07:17 UTC, default branch (develop)

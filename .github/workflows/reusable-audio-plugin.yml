@@ -4,9 +4,10 @@
 # Phantom-FX89/.github/.github/workflows/reusable-audio-plugin.yml@<full-sha>
 # and delete this copy.
 #
-# Cost: pull requests build on Linux only. macOS and Windows run for every other
-# caller event (push to develop/main, tags, weekly schedule, workflow_dispatch)
-# and for a pull request labeled ci:full (or run-windows / run-macos).
+# Cost: Linux only on pull requests and on pushes that are not develop, main, or a
+# tag. macOS and Windows run on push to develop or main, tags, the weekly
+# schedule, workflow_dispatch, and a pull request labeled ci:full
+# (run-windows / run-macos add one OS).
 name: Audio plugin CI (reusable)
 
 on:
@@ -83,23 +84,35 @@ jobs:
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PR_PLATFORMS: ${{ inputs.pr-platforms }}
           FULL_PLATFORMS: ${{ inputs.full-platforms }}
         run: |
-          if [ "$EVENT" = "pull_request" ]; then
+          set -euo pipefail
+          full=false
+          case "$EVENT" in
+            schedule|workflow_dispatch) full=true ;;
+            push)
+              case "$REF" in
+                refs/heads/develop|refs/heads/main|refs/tags/*) full=true ;;
+              esac
+              ;;
+            pull_request)
+              if echo "$LABELS" | grep -q '"ci:full"'; then full=true; fi
+              ;;
+          esac
+          if [ "$full" = true ]; then
+            p="$FULL_PLATFORMS"
+          else
             p="$PR_PLATFORMS"
-            if echo "$LABELS" | grep -q '"ci:full"'; then
-              p="$FULL_PLATFORMS"
-            else
+            if [ "$EVENT" = "pull_request" ]; then
               if echo "$LABELS" | grep -q '"run-windows"'; then p="$(jq -c '. + ["windows-2025"] | unique' <<<"$p")"; fi
               if echo "$LABELS" | grep -q '"run-macos"'; then p="$(jq -c '. + ["macos-15"] | unique' <<<"$p")"; fi
             fi
-          else
-            p="$FULL_PLATFORMS"
           fi
           echo "platforms=$p" >> "$GITHUB_OUTPUT"
-          echo "building on: $p"
+          echo "building on: $p (event=$EVENT ref=$REF)"
 
   build:
     name: build (${{ matrix.os }})
