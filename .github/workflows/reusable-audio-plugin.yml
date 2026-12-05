@@ -1,0 +1,265 @@
+# Vendored from the Phantom-FX89 CI/CD standard (reusable-audio-plugin.yml).
+# Phantom-FX89/.github does not exist yet, so TubePreamp calls this file locally.
+# When that shared repo exists, point .github/workflows/ci.yml at
+# Phantom-FX89/.github/.github/workflows/reusable-audio-plugin.yml@<full-sha>
+# and delete this copy.
+#
+# Cost: Linux only on pull requests and on pushes that are not develop, main, or a
+# tag. macOS and Windows run on push to develop or main, tags, the weekly
+# schedule, workflow_dispatch, and a pull request labeled ci:full
+# (run-windows / run-macos add one OS).
+name: Audio plugin CI (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      pr-platforms:
+        description: "Runner labels (JSON array) for pull requests. Linux only by default."
+        type: string
+        default: '["ubuntu-24.04"]'
+      full-platforms:
+        description: "Runner labels (JSON array) for develop/main pushes, tags, the weekly schedule, and manual runs."
+        type: string
+        default: '["ubuntu-24.04","windows-2025","macos-15"]'
+      timeout-minutes:
+        description: "Per-build timeout. TubePreamp is a small plugin; raise this if a cold JUCE build starts getting cancelled."
+        type: number
+        default: 45
+      windows-ninja:
+        description: "Build on Windows with Ninja + sccache. The Visual Studio generator cannot use a compiler cache."
+        type: boolean
+        default: false
+      cmake-args:
+        description: "Extra CMake configure args (space separated)."
+        type: string
+        default: ""
+      juce-ref:
+        description: "JUCE module version (MAJOR.MINOR.BUILDNUMBER). This repo vendors JUCE as a submodule; the build uses that pin and fails if its version macros disagree with juce-ref. When no submodule is present, juce-ref is the git tag cloned into JUCE_DIR."
+        type: string
+        default: ""
+      run-ctest:
+        type: boolean
+        default: true
+      run-pluginval:
+        type: boolean
+        default: true
+      pluginval-strictness:
+        description: "pluginval --strictness-level (5 is the minimum recognised for host compatibility)."
+        type: number
+        default: 5
+      upload-artifacts:
+        type: boolean
+        default: false
+      linux-packages:
+        description: "apt packages for the Linux build. TubePreamp sets JUCE_WEB_BROWSER=0 and JUCE_USE_CURL=0, so WebKit and GTK are not required."
+        type: string
+        default: "pkg-config libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev xvfb p7zip-full"
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      platforms: ${{ steps.plan.outputs.platforms }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          code=true
+          if [ "$EVENT" = "pull_request" ]; then
+            if ! git diff --name-only "$BASE_SHA"...HEAD | grep -qvE '^(docs/|LICENSE|.*\.md$)'; then code=false; fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_PLATFORMS: ${{ inputs.pr-platforms }}
+          FULL_PLATFORMS: ${{ inputs.full-platforms }}
+        run: |
+          set -euo pipefail
+          full=false
+          case "$EVENT" in
+            schedule|workflow_dispatch) full=true ;;
+            push)
+              case "$REF" in
+                refs/heads/develop|refs/heads/main|refs/tags/*) full=true ;;
+              esac
+              ;;
+            pull_request)
+              if echo "$LABELS" | grep -q '"ci:full"'; then full=true; fi
+              ;;
+          esac
+          if [ "$full" = true ]; then
+            p="$FULL_PLATFORMS"
+          else
+            p="$PR_PLATFORMS"
+            if [ "$EVENT" = "pull_request" ]; then
+              if echo "$LABELS" | grep -q '"run-windows"'; then p="$(jq -c '. + ["windows-2025"] | unique' <<<"$p")"; fi
+              if echo "$LABELS" | grep -q '"run-macos"'; then p="$(jq -c '. + ["macos-15"] | unique' <<<"$p")"; fi
+            fi
+          fi
+          echo "platforms=$p" >> "$GITHUB_OUTPUT"
+          echo "building on: $p (event=$EVENT ref=$REF)"
+
+  build:
+    name: build (${{ matrix.os }})
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.changes.outputs.platforms) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      CMAKE_ARGS: ${{ inputs.cmake-args }}
+      JUCE_REF: ${{ inputs.juce-ref }}
+      STRICTNESS: ${{ inputs.pluginval-strictness }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Linux packages
+        if: ${{ runner.os == 'Linux' }}
+        env:
+          PKGS: ${{ inputs.linux-packages }}
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086
+          sudo apt-get install -y $PKGS
+
+      - name: Resolve JUCE
+        run: |
+          set -euo pipefail
+          if [ -f JUCE/CMakeLists.txt ]; then
+            header="JUCE/modules/juce_core/system/juce_StandardHeader.h"
+            # The JUCE pin stores this header with CRLF. Strip CR or the
+            # dotted version becomes "8\r.0\r.12" and never matches juce-ref.
+            major=$(awk '/^#define JUCE_MAJOR_VERSION[[:space:]]/{print $3; exit}' "$header" | tr -d '\r')
+            minor=$(awk '/^#define JUCE_MINOR_VERSION[[:space:]]/{print $3; exit}' "$header" | tr -d '\r')
+            build=$(awk '/^#define JUCE_BUILDNUMBER[[:space:]]/{print $3; exit}' "$header" | tr -d '\r')
+            ver="${major}.${minor}.${build}"
+            pin=$(git -C JUCE rev-parse HEAD)
+            echo "JUCE submodule ${pin} module version ${ver} (juce-ref=${JUCE_REF:-<empty>})"
+            if [ -n "${JUCE_REF}" ] && [ "${JUCE_REF}" != "${ver}" ]; then
+              echo "juce-ref (${JUCE_REF}) does not match the vendored JUCE module version (${ver})."
+              echo "Update juce-ref when the submodule pin moves to another module version."
+              exit 1
+            fi
+          elif [ -n "${JUCE_REF}" ]; then
+            git clone --depth 1 --branch "$JUCE_REF" https://github.com/juce-framework/JUCE.git "$RUNNER_TEMP/JUCE"
+            echo "JUCE_DIR=$RUNNER_TEMP/JUCE" >> "$GITHUB_ENV"
+          else
+            echo "No JUCE submodule and juce-ref is empty."
+            exit 1
+          fi
+
+      - name: MSVC developer environment (Windows + Ninja)
+        if: ${{ runner.os == 'Windows' && inputs.windows-ninja }}
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+      - name: Ninja (Windows)
+        if: ${{ runner.os == 'Windows' && inputs.windows-ninja }}
+        run: choco install ninja -y --no-progress
+
+      - name: sccache
+        if: ${{ runner.os != 'Windows' || inputs.windows-ninja }}
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
+      - name: Configure
+        env:
+          WIN_NINJA: ${{ inputs.windows-ninja }}
+        run: |
+          LAUNCHER=""
+          GEN=""
+          if [ "$RUNNER_OS" != "Windows" ]; then
+            LAUNCHER="-DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache"
+          elif [ "$WIN_NINJA" = "true" ]; then
+            GEN="-G Ninja"
+            LAUNCHER="-DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache"
+          fi
+          # CMAKE_ARGS, GEN and LAUNCHER are intentionally word-split.
+          # shellcheck disable=SC2086
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release $GEN $LAUNCHER $CMAKE_ARGS
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      # --no-tests=error fails the job when the build registers zero tests.
+      - name: Unit tests (ctest)
+        if: ${{ inputs.run-ctest }}
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+      - name: Pluginval (pinned v1.0.4, checksum verified)
+        if: ${{ inputs.run-pluginval }}
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Linux)   ZIP=pluginval_Linux.zip;   SHA=c01c49d8063965c4c2dea8324468336768f5c9139e0b1caebde14c2400b55352; BIN=./pluginval;                          RUN="xvfb-run -a"; EXTRA="--skip-gui-tests" ;;
+            macOS)   ZIP=pluginval_macOS.zip;   SHA=3c4c533bda0c5059eea3ddaea752d757ee2025041f0f47e6bcb0e87f6082b29f; BIN=./pluginval.app/Contents/MacOS/pluginval; RUN="";            EXTRA="" ;;
+            Windows) ZIP=pluginval_Windows.zip; SHA=c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab; BIN=./pluginval.exe;                       RUN="";            EXTRA="" ;;
+          esac
+          curl -fsSL -o pv.zip "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/$ZIP"
+          GOT="$(openssl dgst -sha256 -r pv.zip | cut -d' ' -f1)"
+          [ "$GOT" = "$SHA" ] || { echo "pluginval checksum mismatch: $GOT"; exit 1; }
+          if ! command -v 7z >/dev/null 2>&1; then
+            echo "7z is required to unpack pluginval"
+            exit 1
+          fi
+          7z x -y pv.zip > /dev/null
+          chmod +x "$BIN" || true
+          plugins=()
+          while IFS= read -r line; do
+            [ -n "$line" ] && plugins+=("$line")
+          done < <(find build -type d -path '*_artefacts/*' \( -name '*.vst3' -o -name '*.component' \) | sort)
+          [ "${#plugins[@]}" -gt 0 ] || { echo "no .vst3/.component bundles found under build/"; exit 1; }
+          for p in "${plugins[@]}"; do
+            echo "::group::pluginval $p"
+            # shellcheck disable=SC2086
+            $RUN "$BIN" --strictness-level "$STRICTNESS" $EXTRA --validate "$p"
+            echo "::endgroup::"
+          done
+
+      - name: Upload plugin bundles
+        if: ${{ inputs.upload-artifacts }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugins-${{ runner.os }}
+          path: |
+            build/**/*_artefacts/**/VST3/
+            build/**/*_artefacts/**/AU/
+          retention-days: 7
+          if-no-files-found: warn
+
+  gate:
+    name: gate
+    if: ${{ always() }}
+    needs: [changes, build]
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Require every needed job to have passed or been skipped
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "needs results: $RESULTS"
+          if echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'; then exit 1; fi

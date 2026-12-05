@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
 project(TubePreamp VERSION 1.0.0)
 
+enable_testing()
+
 # ── C++ standard ──────────────────────────────────────────────────────────────
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -89,3 +91,43 @@ target_compile_definitions(TubePreamp PUBLIC
     JUCE_VST3_CAN_REPLACE_VST2=0     # Don't try to replace legacy VST2 slots
     JUCE_DISPLAY_SPLASH_SCREEN=0     # No JUCE splash screen (requires JUCE license)
 )
+
+# ── Smoke test ────────────────────────────────────────────────────────────────
+# Console app registered with CTest. CI runs ctest with --no-tests=error, so
+# deleting this target fails the build instead of reporting a green run with
+# zero tests. The test does not open the editor.
+juce_add_console_app(TubePreampTests PRODUCT_NAME "TubePreampTests")
+
+juce_generate_juce_header(TubePreampTests)
+
+target_sources(TubePreampTests PRIVATE
+    tests/ProcessorSmoke.cpp
+    Source/PluginProcessor.cpp
+    Source/PluginProcessor.h
+    Source/PluginEditor.cpp
+    Source/PluginEditor.h
+)
+
+target_include_directories(TubePreampTests PRIVATE Source)
+
+target_compile_definitions(TubePreampTests PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+)
+
+target_link_libraries(TubePreampTests
+    PRIVATE
+        juce::juce_audio_utils
+        juce::juce_audio_processors
+        juce::juce_dsp
+        juce::juce_gui_basics
+        juce::juce_gui_extra
+        juce::juce_core
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags
+)
+
+add_test(NAME TubePreampSmoke COMMAND TubePreampTests)
+set_tests_properties(TubePreampSmoke PROPERTIES TIMEOUT 60)
